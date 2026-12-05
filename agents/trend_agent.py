@@ -107,9 +107,27 @@ class TrendDetectionAgent(BaseAgent):
         ma20_15m = float(close_15m.rolling(20).mean().iloc[-1])
         ma60_15m = float(close_15m.rolling(60).mean().iloc[-1])
         px_15m = float(close_15m.iloc[-1])
-        ma20_5m = float(close_5m.rolling(20).mean().iloc[-1])
+        ma20_5m_series = close_5m.rolling(20).mean()
+        ma20_5m = float(ma20_5m_series.iloc[-1])
         ma60_5m = float(close_5m.rolling(60).mean().iloc[-1])
         px_5m = float(close_5m.iloc[-1])
+        tr_5m = pd.concat([
+            df_5m["high"] - df_5m["low"],
+            (df_5m["high"] - close_5m.shift(1)).abs(),
+            (df_5m["low"] - close_5m.shift(1)).abs(),
+        ], axis=1).max(axis=1)
+        atr_5m = float(tr_5m.ewm(alpha=1 / 14, adjust=False).mean().iloc[-1])
+        ma20_distance_atr_5m = abs(px_5m - ma20_5m) / max(atr_5m, 1e-9)
+        latest_5m_bull = float(df_5m["close"].iloc[-1]) > float(df_5m["open"].iloc[-1])
+        latest_5m_bear = float(df_5m["close"].iloc[-1]) < float(df_5m["open"].iloc[-1])
+        pullback_long_5m = (
+            float(df_5m["low"].tail(3).min()) <= ma20_5m + 0.25 * atr_5m
+            and px_5m > ma20_5m and latest_5m_bull
+        )
+        pullback_short_5m = (
+            float(df_5m["high"].tail(3).max()) >= ma20_5m - 0.25 * atr_5m
+            and px_5m < ma20_5m and latest_5m_bear
+        )
         ma_15m_bullish = px_15m > ma20_15m > ma60_15m
         ma_15m_bearish = px_15m < ma20_15m < ma60_15m
         ma_5m_bullish = px_5m > ma20_5m > ma60_5m
@@ -223,6 +241,10 @@ class TrendDetectionAgent(BaseAgent):
                 "ma60_15m": round(ma60_15m, 6),
                 "ma20_5m": round(ma20_5m, 6),
                 "ma60_5m": round(ma60_5m, 6),
+                "atr_5m": round(atr_5m, 6),
+                "ma20_distance_atr_5m": round(ma20_distance_atr_5m, 3),
+                "pullback_rejection_long_5m_shadow": pullback_long_5m,
+                "pullback_rejection_short_5m_shadow": pullback_short_5m,
                 "ma_15m_bullish": ma_15m_bullish,
                 "ma_15m_bearish": ma_15m_bearish,
                 "ma_5m_bullish": ma_5m_bullish,
