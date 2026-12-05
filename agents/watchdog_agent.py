@@ -46,6 +46,7 @@ class WatchdogSupervisorAgent:
         self._task: Optional[asyncio.Task] = None
         self.checks_performed: int = 0
         self.last_check_ts: int = 0
+        self.last_self_evaluation_ts: int = 0
 
     def start_supervisor(self) -> None:
         if self._running:
@@ -127,7 +128,26 @@ class WatchdogSupervisorAgent:
             except Exception:
                 pass
 
-        # 3. Audit undelivered Copy-Trader signals & retry delivery
+        # 3. Independent self-evaluation: after 24h without a delivered market
+        # signal, explain the exact production blockers in Telegram once per day.
+        if now - self.last_self_evaluation_ts >= 900:
+            self.last_self_evaluation_ts = now
+            try:
+                from agents.self_evaluation_agent import self_evaluation_agent
+
+                review = await self_evaluation_agent.evaluate_and_report_if_needed()
+                if review.get("reported"):
+                    db.log_watchdog_event(
+                        timestamp_iso=_now_iso(),
+                        event_type="SELF_EVALUATION_24H",
+                        severity="WARN",
+                        auto_healed=False,
+                        summary_fa="گزارش مستقل علت سکوت بیش از ۲۴ ساعت سیگنال به تلگرام ارسال شد.",
+                    )
+            except Exception:
+                pass
+
+        # 4. Audit undelivered Copy-Trader signals & retry delivery
         if settings.get("TELEGRAM_AUTO_SEND", True):
             for sig in stats.get("unsent_copy_signals", []):
                 try:
