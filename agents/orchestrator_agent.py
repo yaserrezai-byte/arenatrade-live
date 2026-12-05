@@ -443,6 +443,16 @@ class OrchestratorAgent:
                 "htf_4h_regime": htf_regime,
                 "ma20_60_alignment": ma_alignment,
                 "ma20_60_pass": ma20_60_allows_entry(direction, ma_alignment),
+                "shadow_pullback_rejection_5m": (
+                    bool(trend_m.get("pullback_rejection_long_5m_shadow"))
+                    if direction == "LONG"
+                    else bool(trend_m.get("pullback_rejection_short_5m_shadow"))
+                    if direction == "SHORT"
+                    else False
+                ),
+                "shadow_ma20_distance_atr_5m": trend_m.get("ma20_distance_atr_5m"),
+                "shadow_rsi_15m": report_map["indicators"].metrics.get("rsi_15m"),
+                "shadow_target_rr": rr_tp2,
                 "htf_aligned": (
                     (direction == "LONG" and htf_bullish)
                     or (direction == "SHORT" and htf_bearish)
