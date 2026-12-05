@@ -771,6 +771,100 @@ class Database:
             "min_closed": min_closed,
         }
 
+    def get_signal_silence_diagnostics(
+        self, hours: int = 24, min_confidence: float = 60.0
+    ) -> Dict[str, Any]:
+        """Explain signal silence from stored production decisions, not guesswork."""
+        now = int(time.time())
+        cutoff = now - max(1, int(hours)) * 3600
+        with self._lock, self._connect() as conn:
+            last_sent = conn.execute(
+                """
+                SELECT MAX(created_at) AS ts FROM signals
+                WHERE signal_source='MARKET_ANALYSIS' AND telegram_sent=1
+                """
+            ).fetchone()
+            rows = conn.execute(
+                """
+                SELECT created_at, symbol, direction, actionable, confidence,
+                       payload_json
+                FROM signals
+                WHERE signal_source='MARKET_ANALYSIS' AND created_at >= ?
+                ORDER BY created_at DESC
+                """,
+                (cutoff,),
+            ).fetchall()
+            last_report = conn.execute(
+                """
+                SELECT MAX(created_at) AS ts FROM telegram_logs
+                WHERE msg_type='SELF_EVALUATION_24H' AND delivered=1
+                """
+            ).fetchone()
+
+        reasons: Dict[str, int] = {
+            "performance_breaker": 0,
+            "ma20_60": 0,
+            "htf_4h": 0,
+            "structural_rr": 0,
+            "chase": 0,
+            "neutral": 0,
+            "low_raw_score": 0,
+            "agent_or_other": 0,
+        }
+        batches = set()
+        complete = 0
+        candidates: List[Dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            payload = json.loads(item.pop("payload_json") or "{}")
+            batches.add(str(payload.get("timestamp_iso") or item["created_at"])[:16])
+            reports = payload.get("agent_reports") or []
+            if len(reports) >= 8:
+                complete += 1
+            vetoes = (payload.get("previous_comparison") or {}).get("safety_veto_reasons") or []
+            if payload.get("direction") == "NEUTRAL":
+                reasons["neutral"] += 1
+            if float(payload.get("confidence") or 0) < float(min_confidence):
+                reasons["low_raw_score"] += 1
+            for reason in vetoes:
+                text = str(reason)
+                if "مدارشکن ایمنی" in text:
+                    reasons["performance_breaker"] += 1
+                elif "MA20/MA60" in text:
+                    reasons["ma20_60"] += 1
+                elif "۴ساعته" in text or "4H" in text:
+                    reasons["htf_4h"] += 1
+                elif "R:R" in text:
+                    reasons["structural_rr"] += 1
+                elif "فاصله گرفته" in text:
+                    reasons["chase"] += 1
+                else:
+                    reasons["agent_or_other"] += 1
+            if payload.get("direction") in ("LONG", "SHORT"):
+                candidates.append({
+                    "symbol": payload.get("symbol"),
+                    "direction": payload.get("direction"),
+                    "confidence": float(payload.get("confidence") or 0),
+                    "rr": float(payload.get("risk_reward_tp2") or 0),
+                    "blockers": len(vetoes),
+                })
+
+        candidates.sort(key=lambda x: (x["blockers"], -x["confidence"]))
+        last_sent_ts = int(last_sent["ts"] or 0) if last_sent else 0
+        last_report_ts = int(last_report["ts"] or 0) if last_report else 0
+        return {
+            "now": now,
+            "hours": hours,
+            "last_sent_ts": last_sent_ts,
+            "silence_sec": now - last_sent_ts if last_sent_ts else None,
+            "last_report_ts": last_report_ts,
+            "observations": len(rows),
+            "scan_batches": len(batches),
+            "complete_agent_observations": complete,
+            "reasons": reasons,
+            "top_candidates": candidates[:5],
+        }
+
     def get_validation_stats(self, strategy_version: Optional[str] = None) -> Dict[str, Any]:
         with self._lock, self._connect() as conn:
             if strategy_version:
