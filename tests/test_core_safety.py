@@ -11,6 +11,7 @@ from agents.orchestrator_agent import ma20_60_allows_entry
 from agents.sr_agent import SupportResistanceAgent
 from agents.trend_agent import TrendDetectionAgent
 from agents.telegram_agent import TelegramNotifierAgent
+from agents.self_evaluation_agent import SelfEvaluationAgent
 from core.database import Database
 from core.models import FuturesSignal
 from data_sources.market_data import MarketDataHub
@@ -340,6 +341,41 @@ class EvidenceV2DatabaseTests(unittest.TestCase):
             })
             test_db.update_trader_state("0xabc", last_close_time_ms=987654321)
             self.assertEqual(test_db.get_active_trader()["last_close_time_ms"], 987654321)
+
+
+class SelfEvaluationTests(unittest.TestCase):
+    def test_silence_diagnostics_count_real_blockers(self):
+        with tempfile.TemporaryDirectory() as td:
+            test_db = Database(db_path=Path(td) / "self-eval.db")
+            sig = valid_signal(
+                signal_id="SE-1", actionable=False, telegram_sent=False,
+                previous_comparison={"safety_veto_reasons": [
+                    "فیلتر اجباری MA20/MA60: تست",
+                    "مدارشکن ایمنی عملکرد فعال است: تست",
+                ]},
+                agent_reports=[{"agent_id": str(i)} for i in range(8)],
+            )
+            test_db.save_signal(sig)
+            diag = test_db.get_signal_silence_diagnostics()
+            self.assertEqual(diag["observations"], 1)
+            self.assertEqual(diag["complete_agent_observations"], 1)
+            self.assertEqual(diag["reasons"]["ma20_60"], 1)
+            self.assertEqual(diag["reasons"]["performance_breaker"], 1)
+
+    def test_self_evaluation_report_is_explicitly_not_a_signal(self):
+        diag = {
+            "silence_sec": 90000, "scan_batches": 96, "observations": 768,
+            "complete_agent_observations": 768,
+            "reasons": {"performance_breaker": 768, "ma20_60": 100,
+                        "htf_4h": 0, "structural_rr": 0, "chase": 0,
+                        "neutral": 10, "low_raw_score": 10, "agent_or_other": 0},
+            "top_candidates": [{"symbol": "BTC", "direction": "SHORT", "confidence": 70,
+                                "rr": 2.5, "blockers": 1}],
+        }
+        text = SelfEvaluationAgent().build_report(diag)
+        self.assertIn("چرا بیش از ۲۴ ساعت", text)
+        self.assertIn("سیگنال ورود نیستند", text)
+        self.assertIn("مدارشکن", text)
 
 
 class PendingDeliveryTests(unittest.TestCase):
