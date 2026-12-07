@@ -93,6 +93,15 @@ class Database:
                     message_text TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS telegram_delivery_targets (
+                    chat_id TEXT PRIMARY KEY,
+                    title TEXT,
+                    mode TEXT NOT NULL,
+                    active INTEGER NOT NULL DEFAULT 1,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS copy_signaled_positions (
                     pos_key TEXT PRIMARY KEY,
                     trader_address TEXT NOT NULL,
@@ -608,6 +617,43 @@ class Database:
                 d["details"] = json.loads(d.pop("details_json", "{}") or "{}")
                 out.append(d)
             return out
+
+    def upsert_telegram_delivery_target(
+        self, chat_id: str, *, mode: str = "SIGNAL_ONLY", title: str = ""
+    ) -> None:
+        now = int(time.time())
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO telegram_delivery_targets
+                    (chat_id, title, mode, active, created_at, updated_at)
+                VALUES (?, ?, ?, 1, ?, ?)
+                ON CONFLICT(chat_id) DO UPDATE SET
+                    title=excluded.title, mode=excluded.mode, active=1,
+                    updated_at=excluded.updated_at
+                """,
+                (str(chat_id), title, mode, now, now),
+            )
+            conn.commit()
+
+    def disable_telegram_delivery_target(self, chat_id: str) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE telegram_delivery_targets SET active=0, updated_at=? WHERE chat_id=?",
+                (int(time.time()), str(chat_id)),
+            )
+            conn.commit()
+
+    def list_telegram_delivery_targets(self, mode: str = "SIGNAL_ONLY") -> List[str]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT chat_id FROM telegram_delivery_targets
+                WHERE mode=? AND active=1 ORDER BY created_at
+                """,
+                (mode,),
+            ).fetchall()
+            return [str(r["chat_id"]) for r in rows]
 
     def log_telegram(
         self,
