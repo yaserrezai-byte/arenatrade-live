@@ -431,9 +431,35 @@ class TelegramNotifierAgent:
                 msg_type=("COPY_SIGNAL_COMPACT" if msg_type == "COPY_SIGNAL" else "SIGNAL_COMPACT"),
                 symbol=signal_dict.get("symbol"),
             )
+        signal_only_res = None
+        # Dedicated signal-only channels receive one compact execution card and no
+        # scan summaries, watchdog reports, analysis prose, or self-evaluation posts.
+        if res.get("ok") and (
+            signal_dict.get("actionable")
+            or signal_dict.get("signal_source") == "COPY_TRADER"
+        ):
+            main_targets = {
+                c.strip() for c in str(settings.get("TELEGRAM_CHAT_ID") or "").split(",") if c.strip()
+            }
+            signal_only_targets = [
+                c for c in db.list_telegram_delivery_targets("SIGNAL_ONLY")
+                if c not in main_targets
+            ]
+            if signal_only_targets:
+                signal_only_res = await self.send_html_message(
+                    self.format_compact_trade_message(signal_dict),
+                    msg_type=(
+                        "COPY_SIGNAL_ONLY_CHANNEL"
+                        if msg_type == "COPY_SIGNAL"
+                        else "SIGNAL_ONLY_CHANNEL"
+                    ),
+                    symbol=signal_dict.get("symbol"),
+                    override_chat_id=",".join(signal_only_targets),
+                )
         if res.get("ok"):
             db.mark_signal_telegram_sent(signal_dict["signal_id"])
         res["compact_delivery"] = compact_res
+        res["signal_only_delivery"] = signal_only_res
         return res
 
 
