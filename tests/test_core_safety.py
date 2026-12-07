@@ -378,6 +378,16 @@ class SelfEvaluationTests(unittest.TestCase):
         self.assertIn("مدارشکن", text)
 
 
+class TelegramTargetTests(unittest.TestCase):
+    def test_signal_only_target_persists_and_can_be_disabled(self):
+        with tempfile.TemporaryDirectory() as td:
+            test_db = Database(db_path=Path(td) / "targets.db")
+            test_db.upsert_telegram_delivery_target("-100123", title="Signals")
+            self.assertEqual(test_db.list_telegram_delivery_targets(), ["-100123"])
+            test_db.disable_telegram_delivery_target("-100123")
+            self.assertEqual(test_db.list_telegram_delivery_targets(), [])
+
+
 class PendingDeliveryTests(unittest.TestCase):
     def test_pending_copy_signal_is_deduplicated_by_whale_position(self):
         with tempfile.TemporaryDirectory() as td:
