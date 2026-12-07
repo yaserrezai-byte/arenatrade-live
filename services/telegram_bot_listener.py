@@ -175,20 +175,19 @@ class TelegramBotListener:
             self._remember_chat(chat)
 
             if ctype in ("group", "supergroup", "channel") and new_state in ("administrator", "member"):
-                added = self._register_chat_id(cid)
-                if added:
-                    welcome_grp = (
-                        f"✅ <b>اتصال خودکار برقرار شد!</b>\n"
-                        f"این {('کانال' if ctype == 'channel' else 'گروه')} (<b>{title}</b> | <code>{cid}</code>) "
-                        f"به صورت خودکار به سیستم چند-ایجنته سیگنال فیوچرز و کپی‌تریدر اضافه شد.\n\n"
-                        f"از این لحظه سیگنال‌های تاییدشده و هشدار تعویض تریدرها اینجا ارسال می‌شوند."
-                    )
-                    await telegram_agent.send_html_message(
-                        welcome_grp,
-                        msg_type="AUTO_GROUP_LINK",
-                        override_chat_id=cid,
-                        reply_markup=MAIN_KEYBOARD,
-                    )
+                # Never auto-add a newly discovered chat to every Telegram message.
+                # The administrator must explicitly choose signal-only or full mode.
+                welcome_grp = (
+                    f"✅ <b>ربات در {('کانال' if ctype == 'channel' else 'گروه')} شناسایی شد.</b>\n"
+                    f"<b>{title}</b> | <code>{cid}</code>\n\n"
+                    f"برای دریافت فقط کارت خلاصه سیگنال‌های اجرایی، داخل همین مقصد دستور "
+                    f"<code>/signalsonly</code> را منتشر کنید."
+                )
+                await telegram_agent.send_html_message(
+                    welcome_grp,
+                    msg_type="CHAT_DISCOVERED",
+                    override_chat_id=cid,
+                )
             return
 
         # 2. Inline Keyboard button callbacks
@@ -247,7 +246,9 @@ class TelegramBotListener:
                 "🔹 <code>/copysig</code> — دریافت سیگنال مستقل کپی‌تریدر از نهنگ فعال\n"
                 "🔹 <code>/copy</code> — وضعیت نهنگ کپی‌شده و شمارنده ۲ خطای متوالی\n"
                 "🔹 <code>/scan</code> — اسکن کل واچ‌لیست و یافتن بهترین ستاپ‌ها\n"
-                "🔹 <code>/setchat</code> — ثبت این گروه/کانال به عنوان مقصد خودکار سیگنال‌ها\n\n"
+                "🔹 <code>/signalsonly</code> — ثبت این کانال برای دریافت فقط خلاصه سیگنال‌های اجرایی\n"
+                "🔹 <code>/removesignals</code> — توقف ارسال سیگنال به این کانال\n"
+                "🔹 <code>/setchat</code> — ثبت این گروه/کانال برای دریافت همه پیام‌ها\n\n"
                 "💡 <i>از دکمه‌های شیشه‌ای زیر پیام یا کیبورد ثابت پایین صفحه استفاده کنید:</i>"
             )
             if chat.get("type") in ("private", "group", "supergroup"):
@@ -259,6 +260,26 @@ class TelegramBotListener:
                 )
             await telegram_agent.send_html_message(
                 help_html, msg_type="BOT_MENU", override_chat_id=chat_id, reply_markup=MAIN_KEYBOARD
+            )
+
+        elif low == "/signalsonly":
+            db.upsert_telegram_delivery_target(
+                chat_id,
+                mode="SIGNAL_ONLY",
+                title=str(chat.get("title") or chat_id),
+            )
+            await telegram_agent.send_html_message(
+                f"✅ این کانال (<code>{chat_id}</code>) برای دریافت <b>فقط خلاصه سیگنال‌های اجرایی</b> ثبت شد. گزارش اسکن، خودارزیابی و پیام‌های غیرسیگنال اینجا ارسال نمی‌شوند.",
+                msg_type="BOT_CMD",
+                override_chat_id=chat_id,
+            )
+
+        elif low == "/removesignals":
+            db.disable_telegram_delivery_target(chat_id)
+            await telegram_agent.send_html_message(
+                f"⛔ ارسال سیگنال به این کانال (<code>{chat_id}</code>) متوقف شد.",
+                msg_type="BOT_CMD",
+                override_chat_id=chat_id,
             )
 
         elif low == "/setchat":
